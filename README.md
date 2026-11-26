@@ -1,117 +1,71 @@
 # Overlook
 
-Personal screenshot organization app for Android. See [CLAUDE.md](./CLAUDE.md) for the full product spec, [SPRINT.md](./SPRINT.md) for the active sprint scope, and [NOTES.md](./NOTES.md) for ongoing decisions and gotchas.
+A living library for saved images. Overlook is an Android app that uses Claude to tag and sort the screenshots piling up on your phone: recipes, outfits, to-dos. It turns them into a searchable library.
 
-## What's where
+**Status: in progress.** `main` holds V1. I'm now rebuilding it as V2 (see [V1 → V2](#v1--v2) below).
+**Case study:** [maggiemshen.com/projects/overlook](https://maggiemshen.com/projects/overlook)
 
-```
-app/             — Expo Router screens (currently a single library route)
-components/      — Card, ScreenshotDetail, Iris, CategoryIcon, FilterBar, etc.
-lib/             — supabase client, auth, uploads, screenshots, analyze (vision API client)
-api/             — Vercel serverless function: Claude vision API proxy
-supabase/
-  migrations/    — SQL migrations to run via Supabase SQL editor
-vercel.json      — config for the api/ function (maxDuration etc.)
-eas.json         — EAS Build profiles for the production APK
-```
+<p>
+  <img src="docs/screenshots/home-full.webp" width="32%" alt="Home screen: rows of screenshots sorted under Urgent, Food, Fashion, and Art">
+  <img src="docs/screenshots/nail-detail.webp" width="32%" alt="A saved photo of colorblock nails, with its Fashion category, the title Claude wrote for it, and its tags">
+  <img src="docs/screenshots/sidebar.webp" width="32%" alt="The sidebar: a search box and filters for category, urgency, resonance, status, and difficulty">
+</p>
+<p>
+  <img src="docs/screenshots/tagging.webp" width="32%" alt="A recipe screenshot's details: Claude's tags for the dish, subject, technique, and ingredients">
+  <img src="docs/screenshots/save-album.webp" width="32%" alt="Saving the Food filter as a smart album named Recipes to try">
+  <img src="docs/screenshots/action-links.webp" width="32%" alt="A concert ticket screenshot marked This week, with links to StubHub, Google Maps, and tickets">
+</p>
 
-## First-time setup (read top to bottom — order matters)
+## What it does
 
-### 1. Install Node deps
+- **Tagging.** Claude tags what a screenshot is and what's in it, or you tag it by hand, or both. Claude's tags look different from manual ones, so you can always tell what it guessed and correct it.
+- **Search and filters.** Every tag is searchable, so one search can pull up every knitting pattern or every concert you meant to get tickets for. Filters for category, urgency, status and more narrow the library first.
+- **Smart albums.** Save a set of tags as an album, and new screenshots with matching tags sort into it automatically.
+- **Status and urgency.** Mark a screenshot "Ready to do" or "Need supplies", and set an urgency from "Today" to "Someday". Claude sets urgency itself when it spots a date or a deal.
+- **Action links.** Claude pulls out the useful links: tickets for a concert, directions to a restaurant, a place to buy an outfit.
 
-```bash
-npm install
-```
+## How it works
 
-### 2. Set up Supabase
-
-You should already have a Supabase project. If not, create one at https://supabase.com.
-
-**Run the database migration:**
-
-1. Open `supabase/migrations/0001_initial.sql` in your editor and copy everything.
-2. In your Supabase project, go to **SQL Editor** → **New query**, paste, and click **Run**. You should see "Success. No rows returned." This creates the `screenshots` table, sets up Row Level Security (so each user only sees their own screenshots), and creates the private `screenshots` storage bucket.
-
-**Add the magic-link redirect URL:**
-
-1. In Supabase, go to **Authentication** → **URL Configuration**.
-2. Under **Redirect URLs**, click **Add URL** and add `overlook://`. Save.
-
-(This tells Supabase to allow the magic-link email to redirect back into the Overlook app.)
-
-**Copy your project keys:**
-
-1. **Project Settings** (gear icon, bottom-left) → **API**.
-2. Copy the **Project URL** and the **anon public** key.
-
-### 3. Set up the Vercel function (for AI tagging)
-
-The `api/` folder at the repo root is a Vercel serverless function that proxies image analysis to Claude. The Anthropic API key never lives in the mobile app.
-
-1. Go to https://vercel.com → **Add New** → **Project** → import the `overlook` GitHub repo.
-2. Leave **Root Directory** as the default (`.`). Vercel auto-detects `api/*.ts` files at the root.
-3. **Framework Preset:** Other.
-4. Add environment variables:
-   - `ANTHROPIC_API_KEY` — your Anthropic console key.
-   - `OVERLOOK_SHARED_SECRET` — any random string (`openssl rand -hex 32`). The mobile app will send this in a header to prove it's the right caller.
-5. Click **Deploy**.
-6. Copy the deployed URL (looks like `https://overlook-xyz.vercel.app`).
-7. Verify it's live by hitting `https://your-deployment.vercel.app/api/analyze` in a browser — should return `{"error":"method not allowed"}` (because GET ≠ POST). That means the function is mounted.
-
-### 4. Create the local `.env`
-
-Create a file `.env` in this directory (it's git-ignored — never commit it):
-
-```bash
-EXPO_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
-EXPO_PUBLIC_SUPABASE_ANON_KEY=YOUR_ANON_KEY
-
-EXPO_PUBLIC_VERCEL_URL=https://overlook-xyz.vercel.app
-EXPO_PUBLIC_OVERLOOK_SECRET=THE_SAME_RANDOM_STRING_FROM_VERCEL
+```mermaid
+flowchart LR
+  P["Phone<br/>Expo · React Native<br/>images stay here"] -- "image, only when<br/>you ask for analysis" --> F["Vercel function<br/>api/analyze.ts"]
+  F -- vision request --> C[(Claude API)]
+  C -- tags, category, urgency, links --> F
+  F -- JSON --> P
+  P -- "text metadata only" --> D[("Supabase<br/>Postgres + auth")]
 ```
 
-### 5. Run the app on your phone
+- **Privacy first.** Images never leave the phone except when you send one to Claude for analysis. Supabase stores only text about each screenshot (its tags, status, urgency and links) and never the image itself, behind row-level security so each user sees only their own rows.
+- **The API key stays on the server.** The app never holds the Anthropic key. It calls a Vercel serverless function, which checks a shared secret and makes the Claude call.
+- **Nothing sends on its own.** Analysis only runs when you ask for it, which keeps both privacy and API cost in your hands.
+- **Search on the device.** Fuse.js runs fuzzy search over the tags, within whatever the filters have already narrowed to.
 
-1. Install **Expo Go** on your Android phone from Play Store (if you haven't).
-2. In this directory: `npx expo start`.
-3. A QR code appears in the terminal. Open Expo Go on your phone, tap **Scan QR code**, point it at the terminal.
-4. The app should load on your phone. Tap **send magic link** with your email, check your email on the phone, tap the link — it'll bounce you back to the app and you'll be signed in.
-5. Tap **upload screenshots** → pick a few from your gallery → they appear in the grid and start getting AI-tagged in the background.
+## V1 → V2
 
-## Daily dev loop
+I built V1 in a week, my first time building with Claude Code. It worked on the happy path, but when I went back to read the code I found structural problems under the bugs. V2 fixes them:
 
-```bash
-git pull            # always before starting a session
-npx expo start      # phone via Expo Go
-# code…
-git add -A && git commit -m "..." && git push
+- [ ] **Choose the album.** V1 guessed where screenshots lived. It looked for an album named "Screenshots" and fell back to the whole photo library, so personal camera photos could be sent to Claude. In V2 you pick the album Overlook watches, it only ever reads that album, and it stops and asks if the album goes missing.
+- [ ] **A development build instead of Expo Go.** V1 worked around Expo Go's fixed toolset with a legacy file API that couldn't read Android's `content://` photo addresses, so it copied every screenshot to a temporary file first. V2 runs on its own development build and reads photos the standard way.
+- [ ] **Cut bulk upload.** Choosing the album already gives you that control. New screenshots land in Untagged until you tag them or send them to Claude.
+- [ ] **Plan for failure.** Add error handling for missing albums, failed saves and lost connection, plus automated tests.
+- [ ] Then improve the analysis prompt and finish the UI.
+
+## Run it locally (V1)
+
+These are V1's steps; they'll change when V2 moves to a development build. You need Node, an Android phone with Expo Go, a [Supabase](https://supabase.com) project, and an Anthropic API key.
+
+1. `npm install`
+2. **Supabase:** run each file in `supabase/migrations/` in order (0001 to 0007) in the SQL editor. Then, under Authentication → URL Configuration, add `overlook://` as a redirect URL for the magic-link sign-in.
+3. **Vercel:** import this repo as a project (framework preset "Other"), with two environment variables: `ANTHROPIC_API_KEY`, and `OVERLOOK_SHARED_SECRET` set to any random string.
+4. **`.env`:** copy `.env.example` to `.env` and fill in your Supabase URL and anon key, your Vercel URL, and the same shared secret.
+5. `npx expo start`, then scan the QR code with Expo Go.
+
+Without the Supabase variables, the app runs in local-only mode: picked images stay in memory and don't sync.
+
 ```
-
-If you change `app.json`, native config, or install a new native module, you may need to restart Expo Go and re-scan the QR.
-
-## Local-only / dev mode
-
-If `EXPO_PUBLIC_SUPABASE_URL` is missing the app falls back to local-only mode: picked images stay in memory and don't sync. Useful for UI-only work.
-
-## Multi-machine workflow
-
-The repo is the source of truth. On any machine: clone, `npm install`, drop in your `.env`, run. The `.env` is intentionally not committed — copy it manually between machines (or use a secret manager if you set one up).
-
-## Production APK (when ready to ship)
-
-EAS Build runs in the cloud and produces a sideloadable `.apk` you transfer to your phone.
-
-```bash
-# One-time: log into Expo
-npx eas-cli@latest login
-
-# One-time per project: link this folder to an EAS project
-npx eas-cli@latest init
-
-# Build the production APK
-npx eas-cli@latest build -p android --profile production
+app/                  Expo Router screens
+components/           UI; detail/ holds the screenshot detail sheet's sections
+lib/                  Supabase client, auth, analysis queue, filters, search
+api/analyze.ts        Vercel function that proxies the Claude vision API
+supabase/migrations/  database schema
 ```
-
-After it finishes, EAS gives you a download link. Open it on your phone, tap to install (you'll need to allow "Install unknown apps" once).
-
-`eas.json` defines three profiles: `development` (with dev client, for FileObserver work later), `preview` (signed APK for testing), `production` (current shipping target). Change `production.channel` if you set up OTA updates later.
